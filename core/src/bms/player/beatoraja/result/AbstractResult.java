@@ -18,7 +18,14 @@ public abstract class AbstractResult extends MainState {
 	/**
 	 * 状態
 	 */
-	protected int state;
+	protected volatile int state;
+	protected boolean scoreSaveFailed;
+
+	protected void reportScoreSaveFailure() {
+		scoreSaveFailed = true;
+		bms.player.beatoraja.modmenu.ImGuiNotify.error(
+				"スコアを保存できませんでした。リプレイの自動保存を中止しました。", 8000);
+	}
 
 	public static final int STATE_OFFLINE = 0;
 	/**

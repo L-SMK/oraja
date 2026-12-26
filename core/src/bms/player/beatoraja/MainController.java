@@ -164,7 +164,7 @@ public class MainController {
 
 	public ImGuiRenderer imGui;
 
-	public List<IRSendStatus> irSendStatus = new ArrayList<IRSendStatus>();
+	public List<IRSendStatus> irSendStatus = new java.util.concurrent.CopyOnWriteArrayList<>();
 
 	private final static List<Consumer<MainController>> beforeRenderTasks = new ArrayList<>();
 	private final static List<Consumer<MainController>> afterRenderTasks = new ArrayList<>();
