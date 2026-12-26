@@ -178,6 +178,18 @@ public class MusicResult extends AbstractResult {
     			}
         	}
 			
+			// The queued retry runs after the result screen can be reused for another chart.
+			final SongData submittedSong = resource.getSongdata();
+			final String submittedHash = submittedSong == null ? null : submittedSong.getSha256();
+			final var submittedModel = resource.getBMSModel();
+			final int submittedLn = submittedModel.getLntype();
+			final boolean forced = bms.player.beatoraja.BMSIRLongNoteMode.isApplied(submittedModel);
+			final boolean separate = bms.player.beatoraja.BMSIRLongNoteMode.separatesScore(submittedModel);
+			final int rivalLn = resource.getPlayerConfig().getLnmode();
+			final RankingData submittedRanking = ranking;
+			final ScoreData previous = oldscore;
+			final String playerPath = main.getPlayerPath();
+			final String playerId = main.getPlayerConfig().getId();
 			Thread irprocess = new Thread(() -> {
 				Runnable fetchRanking;
 				boolean refetchAfterQueue = false;
@@ -202,54 +214,54 @@ public class MusicResult extends AbstractResult {
 							removeIrSendStatus.add(irc);
 						}
 					}
-					IRRankingContext refreshedContext = new IRRankingContext(resource.getBMSModel().getLntype(),
-							bms.player.beatoraja.BMSIRLongNoteMode.isApplied(resource.getBMSModel()));
+					IRRankingContext refreshedContext = new IRRankingContext(submittedLn, forced);
 					boolean rankingRefreshNeeded = currentScores.stream().anyMatch(score -> score.rankingRefreshRequested);
 					main.irSendStatus.removeAll(removeIrSendStatus);
 					if (sendManiac) {
 						if (irsend == 0) timer.switchTimer(TIMER_IR_CONNECT_BEGIN, true);
 						irsend++;
-						ranking.beginAccess();
+						submittedRanking.beginAccess();
 						succeed &= BMSIRManiacApiClient.submitScore(
 								main,
 								maniacContext,
 								newscore,
-								ranking
+								submittedRanking
 						);
 					}
 
 					fetchRanking = () -> {
 						try {
-							IRChartData request = IRChartData.forRanking(resource.getSongdata(), resource.getBMSModel().getLntype(),
-									bms.player.beatoraja.BMSIRLongNoteMode.isApplied(resource.getBMSModel()));
+							if (!canRefresh(submittedSong, submittedHash, playerId, main.getPlayerConfig().getId())) return;
+							IRChartData request = IRChartData.forRanking(submittedSong, submittedLn, forced);
 							IRResponse<bms.player.beatoraja.ir.IRScoreData[]> response = ir[0].connection.getPlayData(null, request);
+							if (!canRefresh(submittedSong, submittedHash, playerId, main.getPlayerConfig().getId())) return;
 							if(response.isSucceeded() && RankingData.matchesContract(response.getData(),
 									request.bmsirRankingLnType, request.bmsirRankingNotes)) {
-								ranking.setContract(new IRLongNoteContract(request.bmsirRankingLnType, request.bmsirRankingNotes));
-								if (!bms.player.beatoraja.BMSIRLongNoteMode.separatesScore(resource.getBMSModel())) {
+								submittedRanking.setContract(new IRLongNoteContract(request.bmsirRankingLnType, request.bmsirRankingNotes));
+								if (!separate) {
 									main.getRivalDataAccessor().updateAllRivalsScores(
 											response.getData(),
-											resource.getSongdata(),
-											resource.getPlayerConfig().getLnmode()
+											submittedSong,
+											rivalLn
 									);
 								}
-								ranking.updateScore(response.getData(), newscore.getExscore() > oldscore.getExscore() ? newscore : oldscore);
+								submittedRanking.updateScore(response.getData(), newscore.getExscore() > previous.getExscore() ? newscore : previous);
 									main.getRankingDataCache().updateSongAfterSuccessfulSubmit(
-										resource.getSongdata(), refreshedContext, response.getData(),
-										newscore.getExscore() > oldscore.getExscore() ? newscore : oldscore);
+										submittedSong, refreshedContext, response.getData(),
+										newscore.getExscore() > previous.getExscore() ? newscore : previous);
 								for (IRSendStatus sent : currentScores) {
 									if (!sent.rankingRefreshRequested || sent.status == null || sent.status != ir[0]) continue;
 									main.getPersistentRankingDataStore().save(
-											main.getPlayerPath(), main.getPlayerConfig().getId(), sent.status,
-											new IRRankingContext(resource.getBMSModel().getLntype(),
-												bms.player.beatoraja.BMSIRLongNoteMode.isApplied(resource.getBMSModel())),
-											RankingData.cacheIdentity(resource.getSongdata(),
-												new IRRankingContext(resource.getBMSModel().getLntype(),
-													bms.player.beatoraja.BMSIRLongNoteMode.isApplied(resource.getBMSModel())))
+											playerPath, playerId, sent.status,
+											refreshedContext,
+											RankingData.cacheIdentity(submittedSong,
+												refreshedContext)
 												+ ":" + request.bmsirRankingLnType + ":" + request.bmsirRankingNotes,
 											response.getData());
 								}
-								rankingOffset = ranking.getRank() > 10 ? ranking.getRank() - 5 : 0;
+								if (ranking == submittedRanking && resource.getBMSModel() == submittedModel) {
+									rankingOffset = submittedRanking.getRank() > 10 ? submittedRanking.getRank() - 5 : 0;
+								}
 								logger.info("IRからのスコア取得成功 : {}", response.getMessage());
 							} else {
 								logger.warn("IRからのスコア取得失敗 : {}", response.getMessage());
@@ -264,7 +276,7 @@ public class MusicResult extends AbstractResult {
 						if (!sendManiac && rankingRefreshNeeded && ir[0].config.isImportrival()
 								&& currentScores.stream().anyMatch(score -> score.status == ir[0])) {
 							fetchRanking.run();
-							refetchAfterQueue = newscore.getExscore() > oldscore.getExscore();
+							refetchAfterQueue = newscore.getExscore() > previous.getExscore();
 						}
 					}
 				} finally {
@@ -465,15 +477,18 @@ public class MusicResult extends AbstractResult {
 		}
 	}
 
+	static boolean canRefresh(SongData song, String hash, String player, String currentPlayer) {
+		return song != null && hash != null && hash.equals(song.getSha256())
+				&& java.util.Objects.equals(player, currentPlayer);
+	}
+
 	public void saveReplayData(int index) {
 		if (resource.getPlayMode().mode == BMSPlayerMode.Mode.PLAY && resource.getCourseBMSModels() == null
 				&& resource.getScoreData() != null) {
 			if (saveReplay[index] != ReplayStatus.SAVED && resource.isUpdateScore()) {
 				ReplayData rd = resource.getReplayData();
-				main.getPlayDataAccessor().wrireReplayData(rd, resource.getBMSModel(),
-						resource.getPlayerConfig().getLnmode(), index);
-				saveReplay[index] = ReplayStatus.SAVED;
-				main.saveLastRecording("ON_REPLAY");
+				finishReplaySave(index, main.getPlayDataAccessor().tryWriteReplayData(rd, resource.getBMSModel(),
+						resource.getPlayerConfig().getLnmode(), index));
 			}
 		}
 	}

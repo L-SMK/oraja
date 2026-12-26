@@ -21,6 +21,15 @@ public abstract class AbstractResult extends MainState {
 	protected volatile int state;
 	protected boolean scoreSaveFailed;
 
+	protected void finishReplaySave(int index, boolean saved) {
+		if (!saved) {
+			bms.player.beatoraja.modmenu.ImGuiNotify.error("リプレイを保存できませんでした。", 8000);
+			return;
+		}
+		saveReplay[index] = ReplayStatus.SAVED;
+		main.saveLastRecording("ON_REPLAY");
+	}
+
 	protected void reportScoreSaveFailure() {
 		scoreSaveFailed = true;
 		bms.player.beatoraja.modmenu.ImGuiNotify.error(

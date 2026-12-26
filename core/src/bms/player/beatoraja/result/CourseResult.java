@@ -29,6 +29,10 @@ import bms.player.beatoraja.skin.property.EventFactory.EventType;
 public class CourseResult extends AbstractResult {
 	private static final Logger logger = LoggerFactory.getLogger(CourseResult.class);
 
+	static boolean canWriteScore(boolean persistScore, BMSPlayerMode mode) {
+		return persistScore && mode.mode == BMSPlayerMode.Mode.PLAY;
+	}
+
 	static boolean shouldPersistScore(BMSModel[] models, String workDirectory) {
 		return !BMSIRTestPlayFolder.containsAny(models, workDirectory);
 	}
@@ -355,12 +359,12 @@ public class CourseResult extends AbstractResult {
 				Arrays.asList(resource.getCourseData().getSong()).stream().mapToInt(sd -> sd.getNotes()).sum());
 		getScoreDataProperty().update(newscore);
 
-		if (persistScore) {
+		if (canWriteScore(persistScore, resource.getPlayMode())) {
 			if (!main.getPlayDataAccessor().tryWriteScoreData(newscore, models, config.getLnmode(),
 					random, resource.getConstraint(), resource.isUpdateCourseScore())) {
 				reportScoreSaveFailure();
 			}
-		} else {
+		} else if (!persistScore) {
 			logger.info("作業フォルダの譜面を含むため、コーススコアとリプレイは保存されません");
 		}
 	}
@@ -399,10 +403,8 @@ public class CourseResult extends AbstractResult {
 				for(int i = 0; i < rd.length; i++) {
 					rd[i].gauge = resource.getPlayerConfig().getGauge();
 				}
-				main.getPlayDataAccessor().wrireReplayData(rd, resource.getCourseBMSModels(),
-						resource.getPlayerConfig().getLnmode(), index, resource.getConstraint());
-				saveReplay[index] = ReplayStatus.SAVED;
-				main.saveLastRecording("ON_REPLAY");
+				finishReplaySave(index, main.getPlayDataAccessor().tryWriteReplayData(rd, resource.getCourseBMSModels(),
+						resource.getPlayerConfig().getLnmode(), index, resource.getConstraint()));
 			}
 		}
 	}

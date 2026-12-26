@@ -964,19 +964,22 @@ public final class PlayDataAccessor {
 	 *            LNモード
 	 */
 	public void wrireReplayData(ReplayData rd, BMSModel model, int lnmode, int index) {
-		if (bms.player.beatoraja.pattern.BMSIRSevenToNineModifier.isApplied(model)) return;
-		File replaydir = new File(this.getReplayDataFolder());
-		if (!replaydir.exists()) {
-			replaydir.mkdirs();
-		}
+		tryWriteReplayData(rd, model, lnmode, index);
+	}
+
+	public boolean tryWriteReplayData(ReplayData rd, BMSModel model, int lnmode, int index) {
+		if (bms.player.beatoraja.pattern.BMSIRSevenToNineModifier.isApplied(model)) return false;
 		Json json = new Json();
 		json.setOutputType(OutputType.json);
 		try {
+			Files.createDirectories(Paths.get(getReplayDataFolder()));
 			String path = this.getReplayDataFilePath(model, lnmode, index) + ".brd";
 			rd.shrink();
 			SafeFiles.writeJson(Paths.get(path), json.prettyPrint(rd), true);
-		} catch (IOException e) {
-			e.printStackTrace();
+			return true;
+		} catch (IOException | RuntimeException e) {
+			logger.error("リプレイ保存に失敗しました", e);
+			return false;
 		}
 
 	}
@@ -1040,13 +1043,18 @@ public final class PlayDataAccessor {
 
 	public void wrireReplayData(ReplayData[] rd, BMSModel[] models, int lnmode, int index,
 			CourseData.CourseDataConstraint[] constraint) {
+		tryWriteReplayData(rd, models, lnmode, index, constraint);
+	}
+
+	public boolean tryWriteReplayData(ReplayData[] rd, BMSModel[] models, int lnmode, int index,
+			CourseData.CourseDataConstraint[] constraint) {
 		String[] hashes = new String[models.length];
 		boolean ln = false;
 		for (int i = 0; i < models.length; i++) {
 			hashes[i] = BMSIRLongNoteMode.replayHash(models[i], models[i].getSHA256());
 			ln |= models[i].containsUndefinedLongNote();
 		}
-		this.wrireReplayData(rd, hashes, ln, lnmode, index, constraint);
+		return tryWriteCourseReplay(rd, hashes, ln, lnmode, index, constraint);
 
 	}
 
@@ -1062,15 +1070,23 @@ public final class PlayDataAccessor {
 	 */
 	public void wrireReplayData(ReplayData[] rd, String[] hash, boolean ln, int lnmode, int index,
 			CourseData.CourseDataConstraint[] constraint) {
+		tryWriteCourseReplay(rd, hash, ln, lnmode, index, constraint);
+	}
+
+	private boolean tryWriteCourseReplay(ReplayData[] rd, String[] hash, boolean ln, int lnmode, int index,
+			CourseData.CourseDataConstraint[] constraint) {
 		Json json = new Json();
 		json.setOutputType(OutputType.json);
 		try {
+			Files.createDirectories(Paths.get(getReplayDataFolder()));
 			String path = this.getReplayDataFilePath(hash, ln, lnmode, index, constraint) + ".brd";
 			Stream.of(rd).forEach(ReplayData::shrink);
 			SafeFiles.writeJson(Paths.get(path), json.prettyPrint(rd), true);
 			logger.info("コースリプレイを保存:{}", path);
-		} catch (IOException e) {
-			e.printStackTrace();
+			return true;
+		} catch (IOException | RuntimeException e) {
+			logger.error("コースリプレイ保存に失敗しました", e);
+			return false;
 		}
 	}
 

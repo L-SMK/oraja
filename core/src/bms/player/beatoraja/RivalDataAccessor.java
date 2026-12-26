@@ -23,19 +23,9 @@ import bms.player.beatoraja.song.SongData;
 public final class RivalDataAccessor {
 	private static final Logger logger = LoggerFactory.getLogger(RivalDataAccessor.class);
 
-	/**
-	 * ライバル情報
-	 */
-	private volatile PlayerInformation[] rivals = new PlayerInformation[0];
-	/**
-	 * ライバルスコアデータキャッシュ
-	 */
-	private volatile ScoreDataCache[] rivalcaches = new ScoreDataCache[0];
-	/**
-	 * Databases backing each cache. Kept index-aligned with rivals so a
-	 * successful chart-ranking response can update the active rival cache.
-	 */
-	private volatile ScoreDatabaseAccessor[] rivaldatabases = new ScoreDatabaseAccessor[0];
+	// Publish the identity, cache and writable IR database as one snapshot.
+	private record Rival(PlayerInformation info, ScoreDataCache cache, ScoreDatabaseAccessor onlineDatabase) {}
+	private volatile Rival[] entries = new Rival[0];
 
 	/**
 	 * ライバル情報を取得する
@@ -44,7 +34,8 @@ public final class RivalDataAccessor {
 	 * @return ライバル情報
 	 */
 	public PlayerInformation getRivalInformation(int index) {
-		return index >= 0 && index < rivals.length ? rivals[index] : null;
+		Rival[] snapshot = entries;
+		return index >= 0 && index < snapshot.length ? snapshot[index].info() : null;
 	}
 	
 	/**
@@ -54,7 +45,8 @@ public final class RivalDataAccessor {
 	 * @return ライバルスコアデータキャッシュ
 	 */
 	public ScoreDataCache getRivalScoreDataCache(int index) {
-		return index >= 0 && index < rivalcaches.length ? rivalcaches[index] : null;
+		Rival[] snapshot = entries;
+		return index >= 0 && index < snapshot.length ? snapshot[index].cache() : null;
 	}
 	
 	/**
@@ -63,24 +55,21 @@ public final class RivalDataAccessor {
 	 * @return ライバル数
 	 */
 	public int getRivalCount() {
-		return rivals.length;
+		return entries.length;
 	}
 
 	public void updateAllRivalsScores(IRScoreData[] scores, SongData song, int lnmode) {
 		if (scores == null || song == null) {
 			return;
 		}
-		PlayerInformation[] currentRivals = rivals;
-		ScoreDataCache[] currentCaches = rivalcaches;
-		ScoreDatabaseAccessor[] currentDatabases = rivaldatabases;
-		int count = Math.min(currentRivals.length,
-				Math.min(currentCaches.length, currentDatabases.length));
-		for (int index = 0; index < count; index++) {
-			IRScoreData score = findRivalScore(scores, currentRivals[index].getName());
+		for (Rival rival : entries) {
+			// Local imports may belong to a different IR with an identical display name.
+			if (rival.onlineDatabase() == null) continue;
+			IRScoreData score = findRivalScore(scores, rival.info().getName());
 			if (score == null) {
 				continue;
 			}
-			updateRivalScore(score, currentDatabases[index], currentCaches[index], song, lnmode);
+			updateRivalScore(score, rival.onlineDatabase(), rival.cache(), song, lnmode);
 		}
 	}
 
@@ -144,9 +133,8 @@ public final class RivalDataAccessor {
 			Files.createDirectories(directory);
 
 			// ライバルキャッシュ作成
-			Array<PlayerInformation> rivals = new Array<PlayerInformation>();
-			Array<ScoreDataCache> rivalcaches = new Array<ScoreDataCache>();
-			Array<ScoreDatabaseAccessor> rivaldatabases = new Array<ScoreDatabaseAccessor>();
+			Array<Rival> loaded = new Array<>();
+			var onlinePaths = new java.util.HashSet<Path>();
 
 			if(status != null && status.config.isImportrival()) {
 				for(IRPlayerData irplayer : players) {
@@ -154,7 +142,9 @@ public final class RivalDataAccessor {
 					rival.setId(irplayer.id);
 					rival.setName(irplayer.name);
 					rival.setRank(irplayer.rank);
-					final ScoreDatabaseAccessor scoredb = new ScoreDatabaseAccessor(directory.resolve(status.config.getIrname() + rival.getId() + ".db").toString());
+					Path onlinePath = directory.resolve(status.config.getIrname() + rival.getId() + ".db");
+					if (!onlinePaths.add(onlinePath)) continue;
+					final ScoreDatabaseAccessor scoredb = new ScoreDatabaseAccessor(onlinePath.toString());
 					scoredb.createTable();
 					scoredb.setInformation(rival);
 					ScoreDataCache rivalcache = new ScoreDataCache() {
@@ -169,9 +159,7 @@ public final class RivalDataAccessor {
 						}
 					};
 
-					rivals.add(rival);
-					rivalcaches.add(rivalcache);
-					rivaldatabases.add(scoredb);
+					loaded.add(new Rival(rival, rivalcache, scoredb));
 					new Thread(() -> {
 						IRResponse<IRScoreData[]> scores = status.connection.getPlayData(irplayer, null);
 						if(scores.isSucceeded()) {
@@ -187,14 +175,7 @@ public final class RivalDataAccessor {
 
 			try (DirectoryStream<Path> paths = Files.newDirectoryStream(directory)) {
 				for (Path p : paths) {
-					boolean exists = false;
-					for(PlayerInformation info : rivals) {
-						if(status != null && p.getFileName().toString().equals(status.config.getIrname() + info.getId() + ".db")) {
-							exists = true;
-							break;
-						}
-					}
-					if(exists) {
+					if (onlinePaths.contains(p)) {
 						continue;
 					}
 
@@ -202,8 +183,7 @@ public final class RivalDataAccessor {
 						final ScoreDatabaseAccessor scoredb = new ScoreDatabaseAccessor(p.toString());
 						PlayerInformation info = scoredb.getInformation();
 						if(info != null) {
-							rivals.add(info);
-							rivalcaches.add(new ScoreDataCache() {
+							loaded.add(new Rival(info, new ScoreDataCache() {
 
 								@Override
 								protected ScoreData readScoreDatasFromSource(SongData song, int lnmode) {
@@ -218,8 +198,7 @@ public final class RivalDataAccessor {
 										collector.collect(song, score);
 									},songs, lnmode);
 								}
-							});
-							rivaldatabases.add(scoredb);
+							}, null));
 							logger.info("ローカルに保存されているライバルスコア取得完了 : {}", info.getName());
 						}
 					}
@@ -227,10 +206,8 @@ public final class RivalDataAccessor {
 			} catch (Exception e) {
 				logger.warn("Failed to read local rivals", e);
 			}
-			if (rivals.size == 0 && this.rivals.length != 0) return;
-			this.rivaldatabases = rivaldatabases.toArray(ScoreDatabaseAccessor.class);
-			this.rivalcaches = rivalcaches.toArray(ScoreDataCache.class);
-			this.rivals = rivals.toArray(PlayerInformation.class);
+			if (loaded.size == 0 && entries.length != 0) return;
+			entries = loaded.toArray(Rival.class);
 		} catch (Exception e) {
 			logger.warn("Failed to refresh rivals", e);
 		}

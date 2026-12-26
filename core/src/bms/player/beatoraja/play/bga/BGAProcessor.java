@@ -2,7 +2,7 @@ package bms.player.beatoraja.play.bga;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.Arrays;
+import bms.player.beatoraja.song.ResourceFallback;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -129,6 +129,42 @@ public class BGAProcessor {
 
 	public int missingVisualCount() { return missingVisuals; }
 
+	static SongResource resolveVisual(SongResource directory, String name, ResourceFallback fallback) throws IOException {
+		if (name == null || name.isBlank()) return null;
+		SongResource requested = directory.resolve(name);
+		String filename = requested.name();
+		int dot = filename.lastIndexOf('.');
+		String stem = dot < 0 ? filename : filename.substring(0, dot);
+		String suffix = dot < 0 ? "" : filename.substring(dot + 1);
+		SongResource parent = requested.parent();
+		if (requested.exists() && !requested.isDirectory()) {
+			// Keep Arena's preferred encoding within the requested media type.
+			for (String[] formats : new String[][]{mov_extension, BGImageProcessor.pic_extension}) {
+				for (String format : formats) {
+					if (format.equalsIgnoreCase(suffix)) {
+						SongResource preferred = firstAvailable(parent, stem, formats);
+						return preferred != null ? preferred : requested;
+					}
+				}
+			}
+			return requested;
+		}
+		SongResource found = firstAvailable(parent, stem, mov_extension);
+		if (found == null) found = firstAvailable(parent, stem, BGImageProcessor.pic_extension);
+		if (found == null) found = fallback.find(requested, mov_extension);
+		if (found == null) found = fallback.find(requested, BGImageProcessor.pic_extension);
+		return found;
+	}
+
+	private static SongResource firstAvailable(SongResource parent, String stem, String[] formats) throws IOException {
+		if (parent == null) return null;
+		for (String format : formats) {
+			SongResource candidate = parent.resolve(stem + "." + format);
+			if (candidate.exists() && !candidate.isDirectory()) return candidate;
+		}
+		return null;
+	}
+
 	public synchronized void setModel(BMSModel model, SongResource chartResource) {
 		missingVisuals = 0;
         bmsonLayer = model != null && "1".equals(model.getValues().get(bms.model.BMSONDecoder.FORMAT_MARKER));
@@ -156,77 +192,19 @@ public class BGAProcessor {
 
 			// BMS格納ディレクトリ
 			SongResource directory = chartResource.parent();
-			var fallback = new bms.player.beatoraja.song.ResourceFallback();
+			var fallback = new ResourceFallback();
 
 			movies = new MovieProcessor[model.getBgaList().length];
 			for (String original : model.getBgaList()) {
-				String name = original;
 				if (progress == 1) {
 					break;
 				}
 				SongResource f = null;
 				try {
-					if (directory.resolve(name).exists()) {
-						final int index = name.lastIndexOf('.');
-						String fex = null;
-						if (index != -1) {
-							fex = name.substring(index + 1).toLowerCase(java.util.Locale.ROOT);
-						}
-						if (fex != null) {
-							if (Arrays.asList(mov_extension).contains(fex)){
-								name = name.substring(0, index);
-								for (String mov : mov_extension) {
-									final SongResource mpgfile = directory.resolve(name + "." + mov);
-									if (mpgfile.exists()) {
-										f = mpgfile;
-										break;
-									}
-								}
-							}else if (Arrays.asList(BGImageProcessor.pic_extension).contains(fex)){
-								name = name.substring(0, index);
-								for (String pic : BGImageProcessor.pic_extension) {
-									final SongResource picfile = directory.resolve(name + "." + pic);
-									if (picfile.exists()) {
-										f = picfile;
-										break;
-									}
-								}
-							}else{
-								f = directory.resolve(name);
-							}
-						}
-					}
-					if (f == null) {
-						final int index = name.lastIndexOf('.');
-						if (index != -1) {
-							name = name.substring(0, index);
-						}
-						for (String mov : mov_extension) {
-							final SongResource mpgfile = directory.resolve(name + "." + mov);
-							if (mpgfile.exists()) {
-								f = mpgfile;
-								break;
-							}
-						}
-						if (f == null) {
-							for (String mov : BGImageProcessor.pic_extension) {
-								final SongResource picfile = directory.resolve(name + "." + mov);
-								if (picfile.exists()) {
-									f = picfile;
-									break;
-								}
-							}
-						}
-					}
-					if (f == null) {
-						SongResource requested = directory.resolve(original);
-						if (requested.exists()) f = requested;
-						if (f == null) f = fallback.find(requested, mov_extension);
-						if (f == null) f = fallback.find(requested, BGImageProcessor.pic_extension);
-						if (f == null) {
-							missingVisuals++;
-							logger.warn("Missing BGA resource: {}", original);
-						}
+					f = resolveVisual(directory, original, fallback);
+					if (f == null && original != null && !original.isBlank()) {
+						missingVisuals++;
+						logger.warn("Missing BGA resource: {}", original);
 					}
 				} catch (IOException | IllegalArgumentException e) {
 					logger.warn(e.getMessage());
@@ -235,7 +213,7 @@ public class BGAProcessor {
 				if (f != null) {
 					boolean isMovie = false;
 					for (String mov : mov_extension) {
-						if (f.name().toLowerCase(java.util.Locale.ROOT).endsWith(mov)) {
+						if (f.name().toLowerCase(java.util.Locale.ROOT).endsWith("." + mov)) {
                             isMovie = true;
                             if (!videoEnabled) break;
 							try {

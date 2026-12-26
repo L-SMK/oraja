@@ -28,6 +28,17 @@ class RivalDataAccessorTest {
 		rivals.updateRivals(null, temporaryDirectory);
 		assertEquals(1, rivals.getRivalCount());
 		assertEquals("Local", rivals.getRivalInformation(0).getName());
+		SongData song = new SongData();
+		song.setSha256("a".repeat(64));
+		ScoreData online = new ScoreData();
+		online.setSha256(song.getSha256());
+		online.setPlayer("Local");
+		online.setNotes(1);
+		online.setPassnotes(1);
+		online.setEpg(1);
+		online.setClear(ClearType.Normal.id);
+		rivals.updateAllRivalsScores(new IRScoreData[]{new IRScoreData(online)}, song, 0);
+		assertNull(db.getScoreData(song.getSha256(), 0));
 		rivals.updateRivals(null, temporaryDirectory.resolve("offline"));
 		assertEquals(1, rivals.getRivalCount());
 	}
