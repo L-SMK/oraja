@@ -12,7 +12,6 @@ import org.slf4j.LoggerFactory;
 import java.util.stream.Stream;
 import java.util.function.Function;
 import java.util.zip.GZIPInputStream;
-import java.util.zip.GZIPOutputStream;
 
 import bms.model.BMSModel;
 import bms.model.TimeLine;
@@ -943,11 +942,7 @@ public final class PlayDataAccessor {
 		try {
 			String path = this.getReplayDataFilePath(model, lnmode, index) + ".brd";
 			rd.shrink();
-			OutputStreamWriter fw = new OutputStreamWriter(
-					new BufferedOutputStream(new GZIPOutputStream(new FileOutputStream(path))), "UTF-8");
-			fw.write(json.prettyPrint(rd));
-			fw.flush();
-			fw.close();
+			SafeFiles.writeJson(Paths.get(path), json.prettyPrint(rd), true);
 		} catch (IOException e) {
 			e.printStackTrace();
 		}
@@ -1040,11 +1035,7 @@ public final class PlayDataAccessor {
 		try {
 			String path = this.getReplayDataFilePath(hash, ln, lnmode, index, constraint) + ".brd";
 			Stream.of(rd).forEach(ReplayData::shrink);
-			OutputStreamWriter fw = new OutputStreamWriter(
-					new BufferedOutputStream(new GZIPOutputStream(new FileOutputStream(path))), "UTF-8");
-			fw.write(json.prettyPrint(rd));
-			fw.flush();
-			fw.close();
+			SafeFiles.writeJson(Paths.get(path), json.prettyPrint(rd), true);
 			logger.info("コースリプレイを保存:{}", path);
 		} catch (IOException e) {
 			e.printStackTrace();
