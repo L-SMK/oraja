@@ -119,32 +119,91 @@ public final class RivalDataAccessor {
 					e.printStackTrace();
 				}
 			}
-			
-			IRResponse<IRPlayerData[]> response = main.getIRStatus()[0].connection.getRivals();
-			if(response.isSucceeded()) {
-				try {
-					
-					// ライバルスコアデータベース作成
-					// TODO 別のクラスに移動
-					if(!Files.exists(Paths.get("rival"))) {
-						Files.createDirectory(Paths.get("rival"));
+		}
+		updateRivals(main.getIRStatus().length == 0 ? null : main.getIRStatus()[0], Paths.get("rival"));
+	}
+
+	void updateRivals(MainController.IRStatus status, Path directory) {
+		IRPlayerData[] players = new IRPlayerData[0];
+		if (status != null && status.config.isImportrival()) {
+			try {
+				IRResponse<IRPlayerData[]> response = status.connection.getRivals();
+				if (response.isSucceeded() && response.getData() != null) {
+					players = response.getData();
+				} else {
+					logger.warn("IR rival list unavailable, using local databases");
+				}
+			} catch (RuntimeException e) {
+				logger.warn("IR rival request failed, using local databases", e);
+			}
+		}
+		try {
+			// ライバルスコアデータベース作成
+			// TODO 別のクラスに移動
+			if (players.length == 0 && !Files.isDirectory(directory)) return;
+			Files.createDirectories(directory);
+
+			// ライバルキャッシュ作成
+			Array<PlayerInformation> rivals = new Array<PlayerInformation>();
+			Array<ScoreDataCache> rivalcaches = new Array<ScoreDataCache>();
+			Array<ScoreDatabaseAccessor> rivaldatabases = new Array<ScoreDatabaseAccessor>();
+
+			if(status != null && status.config.isImportrival()) {
+				for(IRPlayerData irplayer : players) {
+					final PlayerInformation rival = new PlayerInformation();
+					rival.setId(irplayer.id);
+					rival.setName(irplayer.name);
+					rival.setRank(irplayer.rank);
+					final ScoreDatabaseAccessor scoredb = new ScoreDatabaseAccessor(directory.resolve(status.config.getIrname() + rival.getId() + ".db").toString());
+					scoredb.createTable();
+					scoredb.setInformation(rival);
+					ScoreDataCache rivalcache = new ScoreDataCache() {
+
+						@Override
+						protected ScoreData readScoreDatasFromSource(SongData song, int lnmode) {
+							return scoredb.getScoreData(song.getSha256(), song.hasAnyLongNote() ? lnmode : 0);
+						}
+
+						protected void readScoreDatasFromSource(ScoreDataCollector collector, SongData[] songs, int lnmode) {
+							scoredb.getScoreDatas(collector,songs, lnmode);
+						}
+					};
+
+					rivals.add(rival);
+					rivalcaches.add(rivalcache);
+					rivaldatabases.add(scoredb);
+					new Thread(() -> {
+						IRResponse<IRScoreData[]> scores = status.connection.getPlayData(irplayer, null);
+						if(scores.isSucceeded()) {
+							scoredb.setScoreData(convert(scores.getData()));
+							rivalcache.clear();
+							logger.info("IRからのライバルスコア取得完了 : {}", rival.getName());
+						} else {
+							logger.warn("IRからのライバルスコア取得失敗 : {}", scores.getMessage());
+						}
+					}).start();
+				}
+			}
+
+			try (DirectoryStream<Path> paths = Files.newDirectoryStream(directory)) {
+				for (Path p : paths) {
+					boolean exists = false;
+					for(PlayerInformation info : rivals) {
+						if(status != null && p.getFileName().toString().equals(status.config.getIrname() + info.getId() + ".db")) {
+							exists = true;
+							break;
+						}
+					}
+					if(exists) {
+						continue;
 					}
 
-					// ライバルキャッシュ作成
-					Array<PlayerInformation> rivals = new Array<PlayerInformation>();
-					Array<ScoreDataCache> rivalcaches = new Array<ScoreDataCache>();
-					Array<ScoreDatabaseAccessor> rivaldatabases = new Array<ScoreDatabaseAccessor>();
-					
-					if(main.getIRStatus()[0].config.isImportrival()) {
-						for(IRPlayerData irplayer : response.getData()) {
-							final PlayerInformation rival = new PlayerInformation();
-							rival.setId(irplayer.id);
-							rival.setName(irplayer.name);
-							rival.setRank(irplayer.rank);
-							final ScoreDatabaseAccessor scoredb = new ScoreDatabaseAccessor("rival/" + main.getIRStatus()[0].config.getIrname() + rival.getId() + ".db");
-							scoredb.createTable();
-							scoredb.setInformation(rival);
-							ScoreDataCache rivalcache = new ScoreDataCache() {
+					if(Files.isRegularFile(p) && p.toString().toLowerCase(java.util.Locale.ROOT).endsWith(".db")) {
+						final ScoreDatabaseAccessor scoredb = new ScoreDatabaseAccessor(p.toString());
+						PlayerInformation info = scoredb.getInformation();
+						if(info != null) {
+							rivals.add(info);
+							rivalcaches.add(new ScoreDataCache() {
 
 								@Override
 								protected ScoreData readScoreDatasFromSource(SongData song, int lnmode) {
@@ -152,87 +211,31 @@ public final class RivalDataAccessor {
 								}
 
 								protected void readScoreDatasFromSource(ScoreDataCollector collector, SongData[] songs, int lnmode) {
-									scoredb.getScoreDatas(collector,songs, lnmode);
+									scoredb.getScoreDatas((song, score) -> {
+										if(score != null) {
+											score.setPlayer(info.getName());
+										}
+										collector.collect(song, score);
+									},songs, lnmode);
 								}
-							};
-
-							rivals.add(rival);
-							rivalcaches.add(rivalcache);
+							});
 							rivaldatabases.add(scoredb);
-							new Thread(() -> {
-								IRResponse<IRScoreData[]> scores = main.getIRStatus()[0].connection.getPlayData(irplayer, null);
-								if(scores.isSucceeded()) {
-									scoredb.setScoreData(convert(scores.getData()));
-									rivalcache.clear();
-									logger.info("IRからのライバルスコア取得完了 : {}", rival.getName());
-								} else {
-									logger.warn("IRからのライバルスコア取得失敗 : {}", scores.getMessage());
-								}
-							}).start();
+							logger.info("ローカルに保存されているライバルスコア取得完了 : {}", info.getName());
 						}
 					}
-					
-					try (DirectoryStream<Path> paths = Files.newDirectoryStream(Paths.get("rival"))) {
-						for (Path p : paths) {
-							boolean exists = false;
-							for(PlayerInformation info : rivals) {
-								if(p.getFileName().toString().equals(main.getIRStatus()[0].config.getIrname() + info.getId() + ".db")) {
-									exists = true;
-									break;
-								}
-							}
-							if(exists) {
-								continue;
-							}
-							
-							if(p.toString().endsWith(".db")) {
-								final ScoreDatabaseAccessor scoredb = new ScoreDatabaseAccessor(p.toString());
-								PlayerInformation info = scoredb.getInformation();
-								if(info != null) {
-									rivals.add(info);
-									rivalcaches.add(new ScoreDataCache() {
-
-										@Override
-										protected ScoreData readScoreDatasFromSource(SongData song, int lnmode) {
-											return scoredb.getScoreData(song.getSha256(), song.hasAnyLongNote() ? lnmode : 0);
-										}
-
-										protected void readScoreDatasFromSource(ScoreDataCollector collector, SongData[] songs, int lnmode) {
-											scoredb.getScoreDatas((song, score) -> {
-												if(score != null) {
-													score.setPlayer(info.getName());
-												}
-												collector.collect(song, score);
-											},songs, lnmode);
-										}
-									});
-									rivaldatabases.add(scoredb);
-									logger.info("ローカルに保存されているライバルスコア取得完了 : {}", info.getName());
-								}
-							}
-						}
-					} catch (Throwable e) {
-						e.printStackTrace();
-					}
-					this.rivals = rivals.toArray(PlayerInformation.class);
-					this.rivalcaches = rivalcaches.toArray(ScoreDataCache.class);
-					this.rivaldatabases = rivaldatabases.toArray(ScoreDatabaseAccessor.class);
-					
-//					Array<String> targets = new Array<String>(TargetProperty.getTargets());
-//					for(int i = 0;i < this.rivals.length;i++) {
-//						targets.add("RIVAL_" + (i + 1));
-//					}
-//					TargetProperty.setTargets(targets.toArray(String.class));
-
-				} catch (Throwable e) {
-					e.printStackTrace();
 				}
-			} else {
-				logger.warn("IRからのライバル取得失敗 : {}", response.getMessage());
+			} catch (Exception e) {
+				logger.warn("Failed to read local rivals", e);
 			}
+			if (rivals.size == 0 && this.rivals.length != 0) return;
+			this.rivaldatabases = rivaldatabases.toArray(ScoreDatabaseAccessor.class);
+			this.rivalcaches = rivalcaches.toArray(ScoreDataCache.class);
+			this.rivals = rivals.toArray(PlayerInformation.class);
+		} catch (Exception e) {
+			logger.warn("Failed to refresh rivals", e);
 		}
 	}
-	
+
 	private ScoreData[] convert(IRScoreData[] irscores) {
 		return Stream.of(irscores).map(IRScoreData::convertToScoreData).toArray(ScoreData[]::new);
 	}

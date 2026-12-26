@@ -125,7 +125,12 @@ public class BGAProcessor {
 		setModel(model, model != null ? SongResources.fromPath(Path.of(model.getPath())) : null);
 	}
 
+	private volatile int missingVisuals;
+
+	public int missingVisualCount() { return missingVisuals; }
+
 	public synchronized void setModel(BMSModel model, SongResource chartResource) {
+		missingVisuals = 0;
         bmsonLayer = model != null && "1".equals(model.getValues().get(bms.model.BMSONDecoder.FORMAT_MARKER));
 		progress = 0;
 
@@ -151,9 +156,11 @@ public class BGAProcessor {
 
 			// BMS格納ディレクトリ
 			SongResource directory = chartResource.parent();
+			var fallback = new bms.player.beatoraja.song.ResourceFallback();
 
 			movies = new MovieProcessor[model.getBgaList().length];
-			for (String name : model.getBgaList()) {
+			for (String original : model.getBgaList()) {
+				String name = original;
 				if (progress == 1) {
 					break;
 				}
@@ -163,7 +170,7 @@ public class BGAProcessor {
 						final int index = name.lastIndexOf('.');
 						String fex = null;
 						if (index != -1) {
-							fex = name.substring(index + 1).toLowerCase();
+							fex = name.substring(index + 1).toLowerCase(java.util.Locale.ROOT);
 						}
 						if (fex != null) {
 							if (Arrays.asList(mov_extension).contains(fex)){
@@ -211,6 +218,16 @@ public class BGAProcessor {
 							}
 						}
 					}
+					if (f == null) {
+						SongResource requested = directory.resolve(original);
+						if (requested.exists()) f = requested;
+						if (f == null) f = fallback.find(requested, mov_extension);
+						if (f == null) f = fallback.find(requested, BGImageProcessor.pic_extension);
+						if (f == null) {
+							missingVisuals++;
+							logger.warn("Missing BGA resource: {}", original);
+						}
+					}
 				} catch (IOException | IllegalArgumentException e) {
 					logger.warn(e.getMessage());
 				}
@@ -218,7 +235,7 @@ public class BGAProcessor {
 				if (f != null) {
 					boolean isMovie = false;
 					for (String mov : mov_extension) {
-						if (f.name().toLowerCase().endsWith(mov)) {
+						if (f.name().toLowerCase(java.util.Locale.ROOT).endsWith(mov)) {
                             isMovie = true;
                             if (!videoEnabled) break;
 							try {
@@ -265,6 +282,7 @@ public class BGAProcessor {
 	 * so no file, decoder, or background loader is touched.
 	 */
 	public synchronized void setSkinPreviewModel(BMSModel model) {
+		missingVisuals = 0;
         bmsonLayer = model != null && "1".equals(model.getValues().get(bms.model.BMSONDecoder.FORMAT_MARKER));
 		progress = 0;
         if (async != null) {

@@ -24,6 +24,27 @@ public abstract class SkinObject extends DisposableObject {
 	private int[] offset = new int[0];
 
 	private boolean relative;
+	private int offsetCenter;
+
+	public void setOffsetCenter(int value) {
+		offsetCenter = value >= 1 && value <= 9 ? value : 0;
+	}
+
+	public int getOffsetCenter() {
+		return offsetCenter;
+	}
+
+	public static float offsetCenterX(int value) { return CENTERX[value]; }
+	public static float offsetCenterY(int value) { return CENTERY[value]; }
+
+	static void applyOffset(Rectangle target, SkinOffset off, int anchor, boolean relative) {
+		if (!relative || anchor != 0) {
+			target.x += (relative ? 0 : off.x) - off.w * CENTERX[anchor];
+			target.y += (relative ? 0 : off.y) - off.h * CENTERY[anchor];
+		}
+		target.width += off.w;
+		target.height += off.h;
+	}
 
 	/**
 	 * 参照するタイマー定義
@@ -356,12 +377,7 @@ public abstract class SkinObject extends DisposableObject {
 
 			for(SkinOffset off : this.off) {
 				if (off != null) {
-					if(!relative) {
-						region.x += off.x - off.w / 2;
-						region.y += off.y - off.h / 2;
-					}
-					region.width += off.w;
-					region.height += off.h;
+					applyOffset(region, off, offsetCenter, relative);
 				}
 			}
 			return;
@@ -373,12 +389,7 @@ public abstract class SkinObject extends DisposableObject {
 			region.set(fixr);
 			for(SkinOffset off : this.off) {
 				if (off != null) {
-					if(!relative) {
-						region.x += off.x - off.w / 2;
-						region.y += off.y - off.h / 2;
-					}
-					region.width += off.w;
-					region.height += off.h;
+					applyOffset(region, off, offsetCenter, relative);
 				}
 			}
 			return;

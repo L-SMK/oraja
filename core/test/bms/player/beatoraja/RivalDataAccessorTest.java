@@ -14,6 +14,24 @@ class RivalDataAccessorTest {
 	@TempDir
 	Path temporaryDirectory;
 
+	@Test
+	void offlineRefreshReadsLocalRivalsOnce() throws Exception {
+		var db = new ScoreDatabaseAccessor(temporaryDirectory.resolve("local.DB").toString());
+		db.createTable();
+		var info = new PlayerInformation();
+		info.setId("42");
+		info.setName("Local");
+		info.setRank("");
+		db.setInformation(info);
+		var rivals = new RivalDataAccessor();
+		rivals.updateRivals(null, temporaryDirectory);
+		rivals.updateRivals(null, temporaryDirectory);
+		assertEquals(1, rivals.getRivalCount());
+		assertEquals("Local", rivals.getRivalInformation(0).getName());
+		rivals.updateRivals(null, temporaryDirectory.resolve("offline"));
+		assertEquals(1, rivals.getRivalCount());
+	}
+
     @Test
     void rankingResponseMatchesOnlyTheNamedRival() {
         ScoreData alice = new ScoreData();

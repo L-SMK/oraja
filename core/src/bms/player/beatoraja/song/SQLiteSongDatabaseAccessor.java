@@ -613,7 +613,7 @@ public class SQLiteSongDatabaseAccessor extends SQLiteDatabaseAccessor implement
 							logger.warn("楽曲アーカイブ読み込み拒否: {} ({})", p, failure);
 						}
 					} else {
-						final String s = p.getFileName().toString().toLowerCase();
+						final String s = p.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
 						if (!txt && s.endsWith(".txt")) {
 							txt = true;
 						}
@@ -797,7 +797,7 @@ public class SQLiteSongDatabaseAccessor extends SQLiteDatabaseAccessor implement
 					continue;
 				}
 				BMSModel model = null;
-				if (pathname.toLowerCase().endsWith(".bmson")) {
+				if (pathname.toLowerCase(java.util.Locale.ROOT).endsWith(".bmson")) {
 					if (bmsondecoder == null) {
 						bmsondecoder = new BMSONDecoder(BMSModel.LNTYPE_LONGNOTE);
 					}
@@ -810,7 +810,7 @@ public class SQLiteSongDatabaseAccessor extends SQLiteDatabaseAccessor implement
 					} catch (Exception e) {
 						logger.error("Error while decoding bmson at path: {}{}", pathname, e.getMessage());
 					}
-				} else if (pathname.toLowerCase().endsWith(".osu")) {
+				} else if (pathname.toLowerCase(java.util.Locale.ROOT).endsWith(".osu")) {
 					if (osudecoder == null) {
 						osudecoder = new OSUDecoder(BMSModel.LNTYPE_LONGNOTE);
 					}

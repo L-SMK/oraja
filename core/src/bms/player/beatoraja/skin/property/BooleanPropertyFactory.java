@@ -123,7 +123,7 @@ public class BooleanPropertyFactory {
 					(state) -> {
 						if(state instanceof MusicSelector) {
 							Bar current = ((MusicSelector) state).getSelectedBar();
-							ScoreData score = ((MusicSelector) state).getSelectedBar().getScore();
+							ScoreData score = current == null ? null : current.getScore();
 							return (current instanceof SongBar || current instanceof GradeBar)
 									&& (score == null || (score != null && score.getClear() == NoPlay.id));
 						}
@@ -240,7 +240,8 @@ public class BooleanPropertyFactory {
 		public SelectedBarClearDrawCondition(final ClearType type) {
 			super(TYPE_NO_STATIC, (state) -> {
 				if(state instanceof MusicSelector) {
-					ScoreData score = ((MusicSelector) state).getSelectedBar().getScore();
+					Bar current = ((MusicSelector) state).getSelectedBar();
+					ScoreData score = current == null ? null : current.getScore();
 					return score != null ? score.getClear() == type.id : false; 
 				}
 				return false;				
