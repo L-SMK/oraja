@@ -79,6 +79,10 @@ final class FFmpegVideoDecoder implements BgaPlaybackCoordinator.Decoder {
             eof = false;
         } finally { metrics.finish(BgaPerformanceMetrics.Metric.SEEK, started); }
     }
+    @Override public boolean needsStep(long targetUs, boolean loop) {
+        return eof ? loop : lastPtsUs <= targetUs + 1_000_000L / profile.fps();
+    }
+
     /** One native step per worker iteration; leave a future frame in the fixed queue. */
     public void step(long targetUs, boolean loop) throws Exception {
         if (eof) {

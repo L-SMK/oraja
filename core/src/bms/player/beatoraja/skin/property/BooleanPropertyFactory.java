@@ -67,6 +67,11 @@ public class BooleanPropertyFactory {
 				final BooleanProperty dc = result;
 				result = new BooleanProperty() {
 					@Override
+					public boolean hasNoSideEffects() {
+						return dc.hasNoSideEffects();
+					}
+
+					@Override
 					public boolean isStatic(MainState state) {
 						return dc.isStatic(state);
 					}
@@ -176,6 +181,11 @@ public class BooleanPropertyFactory {
 
 		public DrawConditionProperty(BProperty type) {
 			this.type = type;
+		}
+
+		@Override
+		public boolean hasNoSideEffects() {
+			return true;
 		}
 
 		@Override
