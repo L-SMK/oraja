@@ -148,6 +148,8 @@ public class FFmpegProcessor implements MovieProcessor {
 		private Pixmap pixmap;
 		private byte[] frameRow;
 		private byte[] movieBytes;
+		private java.io.File movieFile;
+		private boolean uploadPending; // guarded by pixmapLock
 		private long diagnosticMovieBytes;
 		private boolean diagnosticBytesReleased;
 		private final Object pixmapLock = new Object();
@@ -171,15 +173,13 @@ public class FFmpegProcessor implements MovieProcessor {
 			logger.info("movie decoder state INITIALIZING: {}", filepath);
 			boolean failed = false;
 			try {
-				try (InputStream input = resource.openStream()) {
-					movieBytes = input.readAllBytes();
+				movieFile = resource.localPath().map(path -> path.toAbsolutePath().toFile()).orElse(null);
+				if (movieFile == null) {
+					try (InputStream input = resource.openStream()) {
+						movieBytes = input.readAllBytes();
+					}
+					retainDiagnosticBytes(movieBytes.length);
 				}
-				retainDiagnosticBytes(movieBytes.length);
-				logger.info(
-						"movie decoder opening: {} ({} bytes)",
-						filepath,
-						movieBytes.length
-				);
 				openGrabber();
 				logger.info(
 						"movie decoder started: {} format={} size={}x{} fps={} "
@@ -258,6 +258,9 @@ public class FFmpegProcessor implements MovieProcessor {
 												copyStarted
 										);
 									}
+									// The queued task reads the latest pixmap while holding this same lock.
+									if (uploadPending) continue;
+									uploadPending = true;
 								}
 								long queuedAt = TimingDiagnostics.start();
 								TimingDiagnostics.bgaUploadQueued();
@@ -270,6 +273,7 @@ public class FFmpegProcessor implements MovieProcessor {
 										long textureLockStarted = TimingDiagnostics.start();
 										try {
 											synchronized (pixmapLock) {
+												uploadPending = false;
 												TimingDiagnostics.finish(
 														TimingDiagnostics.Metric.BGA_TEXTURE_LOCK,
 														textureLockStarted
@@ -429,7 +433,8 @@ public class FFmpegProcessor implements MovieProcessor {
 		}
 
 		private void openGrabber() throws Exception {
-			grabber = new FFmpegFrameGrabber(new ByteArrayInputStream(movieBytes));
+			grabber = movieFile != null ? new FFmpegFrameGrabber(movieFile)
+					: new FFmpegFrameGrabber(new ByteArrayInputStream(movieBytes));
 			if (UIUtils.isMac) {
 				grabber.setPixelFormat(AV_PIX_FMT_RGB24);
 			}
@@ -564,7 +569,7 @@ public class FFmpegProcessor implements MovieProcessor {
 		}
 
 		private void copyFrameToPixmap(Frame frame, Pixmap target) {
-			final ByteBuffer source = ((ByteBuffer) frame.image[0]).duplicate();
+			final ByteBuffer source = (ByteBuffer) frame.image[0];
 			final ByteBuffer pixels = target.getPixels();
 			final int sourceChannels = frame.imageChannels > 0
 					? frame.imageChannels
@@ -574,21 +579,20 @@ public class FFmpegProcessor implements MovieProcessor {
 					: frame.imageWidth * sourceChannels;
 			final int targetChannels = 3;
 			final int targetRowBytes = frame.imageWidth * targetChannels;
+			if (sourceChannels == targetChannels) {
+				FFmpegVideoDecoder.copy24(source, pixels, frame.imageWidth, frame.imageHeight, sourceStride);
+				return;
+			}
 			final byte[] row = getFrameRow(targetRowBytes);
 
 			pixels.clear();
 			for (int y = 0; y < frame.imageHeight; y++) {
-				source.position(y * sourceStride);
-				if (sourceChannels == targetChannels) {
-					source.get(row, 0, targetRowBytes);
-				} else {
-					for (int x = 0; x < frame.imageWidth; x++) {
-						int sourceIndex = y * sourceStride + x * sourceChannels;
-						int targetIndex = x * targetChannels;
-						row[targetIndex] = source.get(sourceIndex);
-						row[targetIndex + 1] = source.get(sourceIndex + 1);
-						row[targetIndex + 2] = source.get(sourceIndex + 2);
-					}
+				for (int x = 0; x < frame.imageWidth; x++) {
+					int sourceIndex = y * sourceStride + x * sourceChannels;
+					int targetIndex = x * targetChannels;
+					row[targetIndex] = source.get(sourceIndex);
+					row[targetIndex + 1] = source.get(sourceIndex + 1);
+					row[targetIndex + 2] = source.get(sourceIndex + 2);
 				}
 				pixels.put(row, 0, targetRowBytes);
 			}
