@@ -68,6 +68,8 @@ class FFmpegVideoDecoderTest {
             for (int n = 0; n < 10; n++) decoder.step(700_000,false);
             var later = queue.pollLatestAtOrBefore(700_000,2); assertNotNull(later);
             assertTrue(later.ptsUs >= 500_000); queue.release(later);
+            assertFalse(decoder.needsStep(0, false));
+            assertTrue(decoder.needsStep(900_000, false));
             decoder.seek(0,3); decoder.step(0,false);
             var retry = queue.pollLatestAtOrBefore(0,3); assertNotNull(retry);
             assertEquals(3,retry.generation); queue.release(retry);

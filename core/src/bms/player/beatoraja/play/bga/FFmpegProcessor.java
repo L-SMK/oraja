@@ -4,8 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
-import java.util.concurrent.LinkedBlockingDeque;
-import java.util.concurrent.TimeUnit;
+import java.util.ArrayDeque;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import bms.player.beatoraja.song.SongResource;
@@ -57,7 +56,6 @@ public class FFmpegProcessor implements MovieProcessor {
 	 */
 	private MovieSeekThread movieseek;
 
-	private long time;
 	/**
 	 * dispose()を呼び出した後にprocessorDisposedはtrueになる
 	 */
@@ -78,7 +76,8 @@ public class FFmpegProcessor implements MovieProcessor {
 
 	@Override
 	public Texture getFrame(long time) {
-		this.time = time;
+		MovieSeekThread worker = movieseek;
+		if (worker != null) worker.commands.updateTime(time);
 		if (processorStatus == ProcessorStatus.TEXTURE_ACTIVE) {
 			return showingtex;
 		} else {
@@ -88,8 +87,7 @@ public class FFmpegProcessor implements MovieProcessor {
 	
 	public void play(long time, boolean loop) {
 		if (processorStatus == ProcessorStatus.DISPOSED) return;
-		this.time = time;
-		movieseek.exec(loop ? Command.LOOP : Command.PLAY);
+		movieseek.commands.play(time, loop);
 	}
 
 	public void stop() {
@@ -204,7 +202,7 @@ public class FFmpegProcessor implements MovieProcessor {
 						continue;
 					}
 
-					final long microtime = time * 1000 + offset;
+					final long microtime = commands.playbackUs + offset;
 					if (eof) {
 						if (loop) {
 							restart();
@@ -343,13 +341,7 @@ public class FFmpegProcessor implements MovieProcessor {
 							}
 						}
 					} else {
-						final long sleeptime = (grabber.getTimestamp() - microtime) / 1000 - 1;
-						if (sleeptime > 0) {
-							command = waitForCommand(sleeptime);
-							if (command != null) {
-								processCommand(command);
-							}
-						}
+						commands.awaitFrame(grabber.getTimestamp() - offset);
 					}
 				}
 			} catch (Throwable e) {
@@ -412,19 +404,6 @@ public class FFmpegProcessor implements MovieProcessor {
 							e
 					);
 				}
-			}
-		}
-
-		private Command waitForCommand(long timeoutMillis) {
-			try {
-				return commands.poll(timeoutMillis);
-			} catch (InterruptedException e) {
-				logger.warn(
-						"movie timed command wait interrupted without a queued command: {}",
-						filepath,
-						e
-				);
-				return commands.poll();
 			}
 		}
 
@@ -525,7 +504,7 @@ public class FFmpegProcessor implements MovieProcessor {
 				}
 			}
 			eof = false;
-			offset = grabber.getTimestamp() - time * 1000;
+			offset = grabber.getTimestamp() - commands.playbackUs;
 			framecount = 1;
 			// System.out.println("movie restart - starttime : " + start);
 		}
@@ -614,8 +593,34 @@ public class FFmpegProcessor implements MovieProcessor {
 	}
 
 	static final class MovieCommandQueue {
-		private final LinkedBlockingDeque<Command> commands = new LinkedBlockingDeque<>();
+		private final ArrayDeque<Command> commands = new ArrayDeque<>();
 		private boolean haltRequested;
+		private volatile long playbackUs;
+		private volatile long wakeAtUs = Long.MAX_VALUE;
+
+		synchronized void play(long timeMs, boolean loop) {
+			playbackUs = timeMs * 1000;
+			submit(loop ? Command.LOOP : Command.PLAY);
+		}
+
+		void updateTime(long timeMs) {
+			long now = timeMs * 1000;
+			playbackUs = now;
+			if (now >= wakeAtUs) {
+				synchronized (this) { notifyAll(); }
+			}
+		}
+
+		// Only getFrame or a command advances the external playback clock. Publish
+		// the deadline before testing the clock so an early update cannot be lost.
+		synchronized void awaitFrame(long targetUs) throws InterruptedException {
+			wakeAtUs = targetUs;
+			try {
+				while (!haltRequested && commands.isEmpty() && playbackUs < targetUs) wait();
+			} finally {
+				wakeAtUs = Long.MAX_VALUE;
+			}
+		}
 
 		synchronized void submit(Command command) {
 			if (command == Command.HALT) {
@@ -625,21 +630,19 @@ public class FFmpegProcessor implements MovieProcessor {
 			} else if (!haltRequested) {
 				commands.offerLast(command);
 			}
+			notifyAll();
 		}
 
-		Command poll() {
+		synchronized Command poll() {
 			return commands.pollFirst();
 		}
 
-		Command poll(long timeoutMillis) throws InterruptedException {
-			return commands.pollFirst(timeoutMillis, TimeUnit.MILLISECONDS);
+		synchronized Command take() throws InterruptedException {
+			while (commands.isEmpty()) wait();
+			return commands.removeFirst();
 		}
 
-		Command take() throws InterruptedException {
-			return commands.takeFirst();
-		}
-
-		int size() {
+		synchronized int size() {
 			return commands.size();
 		}
 	}
